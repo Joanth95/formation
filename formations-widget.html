@@ -213,6 +213,7 @@ const COLS_SESSIONS = [
   { id: "Consignes", label: "Informations pratiques (convocation)", type: "Text", widgetOptions: WRAP },
   { id: "Date_limite_inscription", label: "Date limite d'inscription", type: "Date", widgetOptions: DATEWO },
   { id: "Lien_formulaire", label: "Lien du formulaire d'inscription", type: "Text" },
+  { id: "Lien_visio", label: "Lien de visioconférence (Teams, visio.numerique.gouv.fr)", type: "Text" },
   { id: "Contact_nom", label: "Contact : nom", type: "Text" },
   { id: "Contact_fonction", label: "Contact : fonction / service", type: "Text" },
   { id: "Contact_email", label: "Contact : e-mail", type: "Text" },
@@ -349,7 +350,7 @@ function fillSelect() {
 
 /* ---------- Onglets ---------- */
 const TABS = [
-  ["nouvelle", "+ Nouvelle session"], ["jours", "Dates et restauration"], ["annonce", "Mail d'annonce"], ["bulletin", "Bulletin d'inscription"], ["convocation", "Convocation"],
+  ["nouvelle", "+ Nouvelle session"], ["modifier", "Modifier la session"], ["jours", "Dates et restauration"], ["annonce", "Mail d'annonce"], ["bulletin", "Bulletin d'inscription"], ["convocation", "Convocation"],
   ["emargement", "Émargement"], ["attestation", "Attestations"], ["fiche", "Fiche technique"],
   ["eval", "Évaluations à chaud"], ["install", "Installation"]
 ];
@@ -363,7 +364,7 @@ function renderAll() { renderTabs(); fillSelect(); renderOpts(); renderDoc(); }
 const printBtns = (landscape) => `<span class="sp"></span><button class="btn pri" id="b-print">Imprimer / PDF</button><button class="btn" id="b-word">Télécharger (.doc modifiable)</button>`;
 function renderOpts() {
   const o = $("#opts"); o.innerHTML = "";
-  if (MISSING || !CUR || TAB === "nouvelle" || TAB === "jours") { o.style.display = "none"; return; }
+  if (MISSING || !CUR || TAB === "nouvelle" || TAB === "modifier" || TAB === "jours") { o.style.display = "none"; return; }
   o.style.display = "flex";
   let h = "";
   if (TAB === "emargement") {
@@ -560,6 +561,9 @@ function mailAnnonce(s) {
     ${signature(s)}`;
   return { sujet, body, to: "", bcc: "" };
 }
+const visioUrl = (s) => { const u = String(s.Lien_visio || "").trim(); return /^https?:\/\//i.test(u) ? u : u ? "https://" + u : ""; };
+const visioBlock = (s) => { const u = visioUrl(s); if (!u) return ""; const n = /teams\.(microsoft|live)\.com/i.test(u) ? "Microsoft Teams" : /visio\.numerique\.gouv\.fr/i.test(u) ? "Visio (numerique.gouv.fr)" : "visioconférence";
+  return `<p><b>Connexion à distance (${n})</b><br><a href="${esc(u)}">${esc(u)}</a><br><span style="color:#667">Merci de vous connecter quelques minutes avant le début.</span></p>`; };
 function mailConvocation(s, r) {
   const sujet = `Convocation – Formation interne : ${intitule(s)} – ${datesTxt(s)}`;
   const hello = r ? `Bonjour ${esc((r.Civilite ? r.Civilite + " " : "") + prenomNom(r))},` : "Madame, Monsieur,";
@@ -567,6 +571,7 @@ function mailConvocation(s, r) {
     <p>Suite à votre inscription, nous avons le plaisir de vous confirmer votre participation à la formation interne :</p>
     <p style="font-size:15px"><b>${esc(intitule(s))}</b></p>
     ${infoTable([...dh(s), ["Lieu", s.Lieu], ["Durée", dureeTxt(s)], ["Formateur(s)", trainers(s).join(", ") + (s.Formateur_service ? " (" + s.Formateur_service + ")" : "")]])}
+    ${visioBlock(s)}
     ${s.Consignes ? `<p><b>Informations pratiques</b><br>${nl(s.Consignes)}</p>` : ""}
     <p>Vous voudrez bien signer la liste d'émargement (matin et après-midi) et compléter, en fin de formation, le questionnaire d'évaluation qui vous sera remis. Une attestation individuelle de formation vous sera délivrée.</p>
     <p>En cas d'empêchement, merci de prévenir le plus rapidement possible${s.Contact_email ? " <a href=\"mailto:" + esc(s.Contact_email) + "\">" + esc(s.Contact_email) + "</a>" : " le département formation"}${s.Contact_tel ? " (" + esc(s.Contact_tel) + ")" : ""}, afin que votre place puisse être proposée à un autre agent.</p>
@@ -603,6 +608,7 @@ function renderDoc() {
   if (MISSING) { d.innerHTML = setupHtml(true); bindSetup(); return; }
   if (TAB === "install") { d.innerHTML = setupHtml(false); bindSetup(); return; }
   if (TAB === "nouvelle") { setPage(false); renderNouvelle(); return; }
+  if (TAB === "modifier") { setPage(false); renderNouvelle(true); return; }
   if (TAB === "jours") { setPage(false); renderJoursTab(); return; }
   const s = sessObj();
   if (!s) { d.innerHTML = `<div class="msg"><h2>Aucune session</h2>Ajoutez une ligne dans la table <b>Sessions</b> (ou utilisez l'onglet Installation pour créer un exemple).</div>`; return; }
@@ -820,10 +826,10 @@ const NF_GROUPS = [
   ["Matériel", ["Materiel", "Materiel_autre"]],
   ["Formateurs", ["Formateurs", "Formateur_service"]],
   ["Contenu", ["Objectif", "Programme", "Consignes"]],
-  ["Contact et inscription", ["Contact_nom", "Contact_fonction", "Contact_email", "Contact_tel", "Date_limite_inscription", "Lien_formulaire"]]
+  ["Contact et inscription", ["Contact_nom", "Contact_fonction", "Contact_email", "Contact_tel", "Date_limite_inscription", "Lien_formulaire", "Lien_visio"]]
 ];
 const NF_IDS = NF_GROUPS.flatMap(([, ids]) => ids);
-const WIDE = new Set(["Intitule", "Lieu", "Formateurs", "Objectif", "Programme", "Consignes", "Materiel", "Modalites", "Lien_formulaire"]);
+const WIDE = new Set(["Intitule", "Lieu", "Formateurs", "Objectif", "Programme", "Consignes", "Materiel", "Modalites", "Lien_formulaire", "Lien_visio"]);
 function nfField(c) {
   const id = "nf_" + c.id, w = WIDE.has(c.id) ? " w" : "";
   if (c.type === "ChoiceList") {
@@ -838,20 +844,35 @@ function nfField(c) {
   else inp = `<input type="text" id="${id}">`;
   return `<label class="fl${w}">${esc(c.label)}${inp}</label>`;
 }
-function renderNouvelle() {
+function renderNouvelle(edit) {
+  const ES = edit ? sessObj() : null;
+  if (edit && !ES) { $("#doc").innerHTML = `<div class="msg">Sélectionnez d'abord une session.</div>`; return; }
   const byId = Object.fromEntries(COLS_SESSIONS.map((c) => [c.id, c]));
   const d = $("#doc"); d.style.zoom = 1;
   JE = [newJour()]; JE_DUREE_DIRTY = false;
-  d.innerHTML = `<div class="nf"><b style="font-size:16px">Nouvelle session de formation</b>
+  d.innerHTML = `<div class="nf"><b style="font-size:16px">${ES ? "Modifier la session" : "Nouvelle session de formation"}</b>${ES ? ` <span style="color:var(--mut)">– ${esc(ES.Libelle || ES.Intitule || "")}</span>` : ""}
     <div style="color:var(--mut);font-size:12px;margin-top:2px">Seul l'intitulé et une date sont obligatoires ; tout peut être complété ou modifié ensuite.</div>
     ${NF_GROUPS.map(([t, ids]) => (t === "__jours__" ? jeBlock("") : `<h3>${t}</h3><div class="g">${ids.map((i) => nfField(byId[i])).join("")}</div>`)).join("")}
-    <div class="act"><button class="btn pri" id="nf-save">Créer la session</button>
-      <button class="btn" id="nf-copy" ${CUR ? "" : "disabled"}>Reprendre les champs de la session sélectionnée</button>
-      <button class="btn" id="nf-clear">Vider</button><span class="err" id="nf-err"></span></div></div>`;
+    <div class="act"><button class="btn pri" id="nf-save">${ES ? "Enregistrer les modifications" : "Créer la session"}</button>
+      ${ES ? "" : `<button class="btn" id="nf-copy" ${CUR ? "" : "disabled"}>Reprendre les champs de la session sélectionnée</button>
+      <button class="btn" id="nf-clear">Vider</button>`}<span class="err" id="nf-err"></span></div></div>`;
   $("#nf_Statut").value = "Brouillon";
   jeBind();
-  $("#nf-save").onclick = saveNouvelle;
-  $("#nf-clear").onclick = renderNouvelle;
+  $("#nf-save").onclick = () => saveNouvelle(ES);
+  if (ES) {
+    for (const id of NF_IDS) {
+      const c = COLS_SESSIONS.find((x) => x.id === id);
+      if (c.type === "ChoiceList") { const v = list(ES[id]); document.querySelectorAll(`[data-cl=${id}]`).forEach((e) => (e.checked = v.includes(e.value))); continue; }
+      const e = document.getElementById("nf_" + id); if (!e) continue;
+      e.value = c.type === "Date" ? isoOf(ES[id]) : c.type === "Int" || c.type === "Numeric" ? ES[id] || "" : ES[id] ?? "";
+    }
+    const js = jeFromRows(jours(ES));
+    if (js.length) JE = js;
+    else if (isNum(ES.Date_debut)) { const e = isNum(ES.Date_fin) ? ES.Date_fin : ES.Date_debut; JE = []; for (let t = ES.Date_debut, n = 0; t <= e && n < 31; t += 86400, n++) JE.push({ ...newJour(), d: isoOf(t), a: "", b: "" }); }
+    JE_DUREE_DIRTY = true; $("#je-uf").value = ES.Resto_uf || ""; jeRender();
+    return;
+  }
+  $("#nf-clear").onclick = () => renderNouvelle();
   $("#nf-copy").onclick = () => {
     const s = sessObj(); if (!s) return;
     for (const id of NF_IDS) {
@@ -865,26 +886,27 @@ function renderNouvelle() {
     const js = jeFromRows(jours(s)); if (js.length) { JE = js.map((j) => ({ ...j, id: null, d: "" })); $("#je-uf").value = s.Resto_uf || ""; jeRender(); }
   };
 }
-async function saveNouvelle() {
+async function saveNouvelle(ES) {
   const err = $("#nf-err"); err.textContent = "";
   const f = {};
   for (const id of NF_IDS) {
     const c = COLS_SESSIONS.find((x) => x.id === id);
-    if (c.type === "ChoiceList") { const v = [...document.querySelectorAll(`[data-cl=${id}]`)].filter((e) => e.checked).map((e) => e.value); if (v.length) f[id] = ["L", ...v]; continue; }
-    const v = document.getElementById("nf_" + id).value.trim(); if (!v) continue;
+    if (c.type === "ChoiceList") { const v = [...document.querySelectorAll(`[data-cl=${id}]`)].filter((e) => e.checked).map((e) => e.value); if (v.length) f[id] = ["L", ...v]; else if (ES) f[id] = null; continue; }
+    const v = document.getElementById("nf_" + id).value.trim(); if (!v) { if (ES) f[id] = c.type === "Date" || c.type === "Int" || c.type === "Numeric" ? null : ""; continue; }
     if (c.type === "Date") f[id] = epochOf(v);
     else if (c.type === "Int" || c.type === "Numeric") f[id] = Number(v);
     else f[id] = v;
   }
   if (!f.Intitule) { err.textContent = "L'intitulé est obligatoire."; return; }
   const v = jeValidate(); if (v.err) { err.textContent = v.err; return; }
-  const b = $("#nf-save"); b.disabled = true; b.textContent = "Création…";
+  const b = $("#nf-save"); b.disabled = true; b.textContent = ES ? "Enregistrement…" : "Création…";
   try {
-    const res = await grist.docApi.applyUserActions([["AddRecord", "Sessions", null, f]]);
-    const id = res.retValues[0];
+    let id;
+    if (ES) { id = ES.id; await grist.docApi.applyUserActions([["UpdateRecord", "Sessions", id, f]]); }
+    else { const res = await grist.docApi.applyUserActions([["AddRecord", "Sessions", null, f]]); id = res.retValues[0]; }
     await saveJours(id, v.rows, $("#je-uf").value.trim());
-    await load(false); CUR = id; TAB = "annonce"; renderAll();
-  } catch (e) { err.textContent = "Erreur : " + (e.message || e); b.disabled = false; b.textContent = "Créer la session"; }
+    await load(false); CUR = id; TAB = ES ? "convocation" : "annonce"; renderAll();
+  } catch (e) { err.textContent = "Erreur : " + (e.message || e); b.disabled = false; b.textContent = ES ? "Enregistrer les modifications" : "Créer la session"; }
 }
 
 /* ---------- Onglet « Dates et restauration » (session existante) ---------- */
