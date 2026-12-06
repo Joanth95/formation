@@ -119,10 +119,13 @@ table.em td{border:.6pt solid #000;height:9mm;padding:0 1.5mm;vertical-align:mid
 pre.log{background:#101828;color:#d0d5dd;padding:10px;border-radius:6px;max-height:200px;overflow:auto;font-size:12px;white-space:pre-wrap}
 code{background:#f2f4f7;padding:1px 4px;border-radius:3px}
 
+#alerts .al{background:#fff7e6;border-bottom:1px solid #f1d49a;color:#7a4b00;padding:5px 14px;font-size:12.5px;cursor:pointer}
+#alerts .al.red{background:#fde8e6;border-color:#f3b4ad;color:#9b1c10}
+.tb{border-collapse:collapse;width:100%;font-size:13px}.tb th,.tb td{border:1px solid var(--line);padding:4px 8px;text-align:left}.tb th{background:#f2f6f7}
 @media print{
   html,body{height:auto;background:#fff}
   #app{display:block;height:auto}
-  .bar,nav,#opts,.picker,.mail,.msg,.noprint{display:none!important}
+  .bar,nav,#opts,#alerts,.picker,.mail,.msg,.noprint{display:none!important}
   #stage{overflow:visible;padding:0}
   #doc{zoom:1!important;transform:none!important}
   .page{margin:0;box-shadow:none}
@@ -138,6 +141,7 @@ code{background:#f2f4f7;padding:1px 4px;border-radius:3px}
     <span class="info" id="info"></span>
   </div>
   <nav id="tabs"></nav>
+  <div id="alerts"></div>
   <div id="opts"></div>
   <main id="stage"><div id="doc"></div></main>
 </div>
@@ -186,7 +190,8 @@ const COLS_JOURS = [
   { id: "Resto_precisions", label: "Restauration : précisions", type: "Text", widgetOptions: WRAP },
   { id: "Resto_tickets", label: "Restauration : tickets repas (nombre)", type: "Int" },
   { id: "Resto_lieu", label: "Restauration : lieu", type: "Choice", widgetOptions: wo(LIEUX) },
-  { id: "Resto_lieu_autre", label: "Restauration : autre lieu", type: "Text" }
+  { id: "Resto_lieu_autre", label: "Restauration : autre lieu", type: "Text" },
+  { id: "Resto_envoyee", label: "Restauration : demande envoyée", type: "Bool" }
 ];
 const COLS_SESSIONS = [
   { id: "Intitule", label: "Intitulé de la formation", type: "Text", widgetOptions: WRAP },
@@ -219,6 +224,8 @@ const COLS_SESSIONS = [
   { id: "Contact_email", label: "Contact : e-mail", type: "Text" },
   { id: "Contact_tel", label: "Contact : téléphone", type: "Text" },
   { id: "Resto_uf", label: "Restauration : N° UF", type: "Text" },
+  { id: "Eval_nb", label: "Évaluations : questionnaires reçus", type: "Int" },
+  { id: "Eval_note", label: "Évaluations : note moyenne /5", type: "Numeric" },
   { id: "Libelle", label: "Libellé", type: "Text", isFormula: true,
     formula: "d = $Date_debut.strftime('%d/%m/%Y') if $Date_debut else 'date à fixer'\nreturn \"%s – %s\" % ($Intitule or '(sans intitulé)', d)" }
 ];
@@ -236,6 +243,7 @@ const COLS_INSCRIPTIONS = [
   { id: "Accord_cadre", label: "Accord du cadre obtenu", type: "Bool" },
   { id: "Statut", label: "Statut", type: "Choice", widgetOptions: wo(CHOIX_STATUT_INSC), isFormula: false, formula: "'Inscrit'" },
   { id: "Date_inscription", label: "Date d'inscription", type: "Date", widgetOptions: DATEWO, isFormula: false, formula: "TODAY()" },
+  { id: "Attestation", label: "Attestation remise", type: "Bool" },
   { id: "Commentaire", label: "Commentaire", type: "Text", widgetOptions: WRAP }
 ];
 
@@ -350,7 +358,8 @@ function fillSelect() {
 
 /* ---------- Onglets ---------- */
 const TABS = [
-  ["nouvelle", "+ Nouvelle session"], ["modifier", "Modifier la session"], ["jours", "Dates et restauration"], ["annonce", "Mail d'annonce"], ["bulletin", "Bulletin d'inscription"], ["convocation", "Convocation"],
+  ["nouvelle", "+ Nouvelle session"], ["modifier", "Modifier la session"], ["jours", "Dates et restauration"], ["suivi", "Suivi"], ["annonce", "Mail d'annonce"], ["bulletin", "Bulletin d'inscription"], ["convocation", "Convocation"],
+  ["rappel", "Rappel"], ["annulation", "Annulation / report"], ["bilan", "Bilan"],
   ["emargement", "Émargement"], ["attestation", "Attestations"], ["fiche", "Fiche technique"],
   ["eval", "Évaluations à chaud"], ["install", "Installation"]
 ];
@@ -358,13 +367,13 @@ function renderTabs() {
   $("#tabs").innerHTML = TABS.map(([k, l]) => `<button data-k="${k}" class="${k === TAB ? "on" : ""}">${l}</button>`).join("");
   document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => { TAB = b.dataset.k; renderAll(); }));
 }
-function renderAll() { renderTabs(); fillSelect(); renderOpts(); renderDoc(); }
+function renderAll() { renderTabs(); fillSelect(); renderOpts(); renderDoc(); renderAlerts(); }
 
 /* ---------- Barre d'options par onglet ---------- */
 const printBtns = (landscape) => `<span class="sp"></span><button class="btn pri" id="b-print">Imprimer / PDF</button><button class="btn" id="b-word">Télécharger (.doc modifiable)</button>`;
 function renderOpts() {
   const o = $("#opts"); o.innerHTML = "";
-  if (MISSING || !CUR || TAB === "nouvelle" || TAB === "modifier" || TAB === "jours") { o.style.display = "none"; return; }
+  if (MISSING || !CUR || TAB === "nouvelle" || TAB === "modifier" || TAB === "jours" || EXTRA_TABS.includes(TAB)) { o.style.display = "none"; return; }
   o.style.display = "flex";
   let h = "";
   if (TAB === "emargement") {
@@ -613,6 +622,7 @@ function renderDoc() {
   const s = sessObj();
   if (!s) { d.innerHTML = `<div class="msg"><h2>Aucune session</h2>Ajoutez une ligne dans la table <b>Sessions</b> (ou utilisez l'onglet Installation pour créer un exemple).</div>`; return; }
   setPage(false);
+  if (EXTRA_TABS.includes(TAB)) { renderExtra(s); return; }
   let landscape = false;
   if (TAB === "annonce") {
     const m = mailAnnonce(s); d.innerHTML = mailBox("mb", m, "", undefined); mailHandlers($("#mb"), m, "", "");
@@ -853,12 +863,13 @@ function renderNouvelle(edit) {
   d.innerHTML = `<div class="nf"><b style="font-size:16px">${ES ? "Modifier la session" : "Nouvelle session de formation"}</b>${ES ? ` <span style="color:var(--mut)">– ${esc(ES.Libelle || ES.Intitule || "")}</span>` : ""}
     <div style="color:var(--mut);font-size:12px;margin-top:2px">Seul l'intitulé et une date sont obligatoires ; tout peut être complété ou modifié ensuite.</div>
     ${NF_GROUPS.map(([t, ids]) => (t === "__jours__" ? jeBlock("") : `<h3>${t}</h3><div class="g">${ids.map((i) => nfField(byId[i])).join("")}</div>`)).join("")}
-    <div class="act"><button class="btn pri" id="nf-save">${ES ? "Enregistrer les modifications" : "Créer la session"}</button>
+    <div class="act"><button class="btn pri" id="nf-save">${ES ? "Enregistrer les modifications" : "Créer la session"}</button>${ES ? `<button class="btn" id="nf-dup">Dupliquer cette session</button>` : ""}
       ${ES ? "" : `<button class="btn" id="nf-copy" ${CUR ? "" : "disabled"}>Reprendre les champs de la session sélectionnée</button>
       <button class="btn" id="nf-clear">Vider</button>`}<span class="err" id="nf-err"></span></div></div>`;
   $("#nf_Statut").value = "Brouillon";
   jeBind();
   $("#nf-save").onclick = () => saveNouvelle(ES);
+  if (ES) $("#nf-dup").onclick = duplicate;
   if (ES) {
     for (const id of NF_IDS) {
       const c = COLS_SESSIONS.find((x) => x.id === id);
@@ -932,11 +943,12 @@ function renderJoursTab() {
   $("#jt-dd").onchange = (e) => { STATE.dateDemande = e.target.value || today(); };
   const dl = $("#jt-dl"), rr = rows.filter((j) => j.Resto);
   dl.innerHTML = rr.length
-    ? rr.map((j, i) => `<div class="dl"><span style="min-width:230px">${esc(fdl(j.Jour))}</span><button class="btn sm" data-dl="${j.id}">Télécharger le formulaire (.docx)</button></div>`).join("")
+    ? rr.map((j, i) => `<div class="dl"><span style="min-width:230px">${esc(fdl(j.Jour))}</span><button class="btn sm" data-dl="${j.id}">Télécharger le formulaire (.docx)</button><label style="font-size:12px"><input type="checkbox" data-env="${j.id}" ${j.Resto_envoyee ? "checked" : ""}> Demande envoyée</label></div>`).join("")
       + (rr.length > 1 ? `<div class="dl"><button class="btn sm pri" id="dl-all">Tout télécharger (.zip)</button></div>` : "")
       + `<div style="font-size:12px;color:var(--mut);margin-top:4px">Les formulaires reprennent les données enregistrées : cliquez sur « Enregistrer » après toute modification.</div>`
     : `<div style="color:var(--mut);font-size:13px">Aucune restauration demandée. Cochez « Demander une prestation » sur un jour puis enregistrez.</div>`;
   dl.querySelectorAll("[data-dl]").forEach((b) => (b.onclick = () => downloadResto(s, [rr.find((j) => j.id === +b.dataset.dl)])));
+  dl.querySelectorAll("[data-env]").forEach((c) => (c.onchange = () => act([["UpdateRecord", "Jours", +c.dataset.env, { Resto_envoyee: c.checked }]]).then(renderAll)));
   const all = $("#dl-all"); if (all) all.onclick = () => downloadResto(s, rr);
   $("#jt-save").onclick = async () => {
     const m = $("#jt-msg"); m.textContent = "";
@@ -1050,6 +1062,172 @@ async function downloadResto(s, days) {
   } catch (e) { const m = $("#jt-msg"); if (m) m.textContent = "Erreur : " + (e.message || e); }
 }
 
+/* ---------- Suivi, rappel, annulation, bilan, alertes ---------- */
+const EXTRA_TABS = ["suivi", "rappel", "annulation", "bilan"];
+const ACTIFS = ["Inscrit", "Convoqué", "Présent", "Absent"];
+const places = (s) => (s.Nb_max ? s.Nb_max - INS.filter((r) => r.Session === s.id && ["Inscrit", "Convoqué", "Présent"].includes(st(r))).length : null);
+const attente = (s) => INS.filter((r) => r.Session === s.id && st(r) === "Liste d'attente").sort((a, b) => (a.Date_inscription || 0) - (b.Date_inscription || 0) || a.id - b.id);
+const daysUntil = (s) => { const js = jours(s); const t = js.length ? js[0].Jour : s.Date_debut; return isNum(t) ? Math.ceil((t - Date.now() / 1000) / 86400) : null; };
+async function act(actions, keep = true) { await grist.docApi.applyUserActions(actions); await load(keep); }
+const setSt = (ids, v) => ids.map((id) => ["UpdateRecord", "Inscriptions", id, { Statut: v }]);
+const emailsOf = (rows) => rows.map((r) => r.Email).filter(Boolean).join("; ");
+function box(title, inner, cls) { return `<div class="picker" style="max-width:980px;margin:0 auto 12px;${cls || ""}"><b>${title}</b>${inner}</div>`; }
+
+function renderExtra(s) {
+  const d = $("#doc"); d.style.zoom = 1;
+  if (TAB === "suivi") return renderSuivi(s, d);
+  if (TAB === "rappel") return renderRappel(s, d);
+  if (TAB === "annulation") return renderAnnulation(s, d);
+  if (TAB === "bilan") return renderBilan(s, d);
+}
+
+/* --- Suivi : présences, convocations, attestations, liste d'attente --- */
+function renderSuivi(s, d) {
+  const all = sessIns(), pl = places(s), att = attente(s);
+  const nonConv = all.filter((r) => st(r) === "Inscrit"), sansAtt = all.filter((r) => st(r) === "Présent" && !r.Attestation);
+  const sansPres = all.filter((r) => st(r) === "Convoqué");
+  const passee = (daysUntil(s) ?? 1) < 0;
+  const head = `<div style="display:flex;gap:18px;flex-wrap:wrap;font-size:13px;margin:6px 0">
+    <span>Places : <b>${s.Nb_max || "—"}</b></span><span>Occupées : <b>${s.Nb_max ? s.Nb_max - pl : all.filter((r) => ["Inscrit", "Convoqué", "Présent"].includes(st(r))).length}</b></span>
+    <span>Libres : <b style="color:${pl > 0 ? "#0a7d4f" : "inherit"}">${pl === null ? "—" : pl}</b></span><span>Liste d'attente : <b>${att.length}</b></span></div>`;
+  const todo = [
+    nonConv.length ? `<div class="dl"><span>⚠ ${nonConv.length} inscrit(s) sans convocation : ${esc(nonConv.map(prenomNom).join(", "))}</span>
+      <button class="btn sm" id="go-conv">Préparer la convocation</button><button class="btn sm" id="mk-conv">Marquer « Convoqué »</button></div>` : "",
+    passee && sansPres.length ? `<div class="dl"><span>⚠ ${sansPres.length} convoqué(s) sans présence enregistrée (session passée)</span><button class="btn sm" id="mk-pres">Tous présents</button></div>` : "",
+    sansAtt.length ? `<div class="dl"><span>⚠ ${sansAtt.length} présent(s) sans attestation remise : ${esc(sansAtt.map(prenomNom).join(", "))}</span>
+      <button class="btn sm" id="go-att">Préparer les attestations</button><button class="btn sm" id="mk-att">Marquer « remise »</button></div>` : "",
+    pl > 0 && att.length ? `<div class="dl"><span>✅ ${pl} place(s) libre(s) et ${att.length} personne(s) en attente : prochain = <b>${esc(prenomNom(att[0]))}</b></span><button class="btn sm pri" id="promo">Lui proposer la place et préparer la convocation</button></div>` : ""
+  ].filter(Boolean).join("") || `<div style="color:#0a7d4f;font-size:13px">✓ Rien à relancer pour cette session.</div>`;
+  d.innerHTML = `<div class="nf" style="max-width:980px"><b style="font-size:16px">Suivi de la session</b>${head}<h3>À faire</h3>${todo}<div id="promo-box"></div>
+    <h3>Participants</h3><table class="tb"><tr><th>Participant</th><th>E-mail</th><th>Statut</th><th>Attestation remise</th></tr>
+    ${all.map((r) => `<tr><td>${esc(nomPrenom(r))}</td><td>${esc(r.Email || "—")}</td><td><select data-st="${r.id}">${CHOIX_STATUT_INSC.map((x) => `<option ${x === st(r) ? "selected" : ""}>${x}</option>`).join("")}</select></td>
+      <td style="text-align:center"><input type="checkbox" data-at="${r.id}" ${r.Attestation ? "checked" : ""}></td></tr>`).join("") || `<tr><td colspan="4" style="color:var(--mut)">Aucune inscription.</td></tr>`}</table>
+    <div class="act"><button class="btn" id="dup">Dupliquer cette session</button></div></div>`;
+  d.querySelectorAll("[data-st]").forEach((e) => (e.onchange = () => act([["UpdateRecord", "Inscriptions", +e.dataset.st, { Statut: e.value }]]).then(renderAll)));
+  d.querySelectorAll("[data-at]").forEach((e) => (e.onchange = () => act([["UpdateRecord", "Inscriptions", +e.dataset.at, { Attestation: e.checked }]]).then(renderAll)));
+  const on = (id, f) => { const e = $(id); if (e) e.onclick = f; };
+  on("#go-conv", () => { TAB = "convocation"; renderAll(); }); on("#go-att", () => { TAB = "attestation"; renderAll(); });
+  on("#mk-conv", () => act(setSt(nonConv.map((r) => r.id), "Convoqué")).then(renderAll));
+  on("#mk-pres", () => act(setSt(sansPres.map((r) => r.id), "Présent")).then(renderAll));
+  on("#mk-att", () => act(sansAtt.map((r) => ["UpdateRecord", "Inscriptions", r.id, { Attestation: true }])).then(renderAll));
+  on("#dup", duplicate);
+  on("#promo", async () => {
+    const r = att[0]; await act(setSt([r.id], "Inscrit")); renderAll();
+    const r2 = INS.find((x) => x.id === r.id), m = mailConvocation(sessObj(), r2);
+    const pb = $("#promo-box"); pb.innerHTML = `<div style="margin:8px 0;font-size:13px"><b>${esc(prenomNom(r2))}</b> est maintenant « Inscrit ». Message à lui envoyer :</div>` + mailBox("mbp", m, r2.Email || "", undefined);
+    mailHandlers($("#mbp"), m, r2.Email || "", "");
+  });
+}
+function duplicate() { TAB = "nouvelle"; renderAll(); const b = $("#nf-copy"); if (b) b.click(); }
+
+/* --- Rappel de formation --- */
+function mailRappel(s, n) {
+  const quand = n === null ? "prochainement" : n <= 0 ? "aujourd'hui" : n === 1 ? "demain" : `dans ${n} jours`;
+  const sujet = `Rappel – Formation interne : ${intitule(s)} – ${datesTxt(s)}`;
+  const body = `<p>Madame, Monsieur,</p>
+    <p>Nous vous rappelons que vous êtes inscrit(e) à la formation interne <b>${esc(intitule(s))}</b>, qui aura lieu <b>${quand}</b>.</p>
+    ${infoTable([...dh(s), ["Lieu", s.Lieu], ["Formateur(s)", trainers(s).join(", ")]])}
+    ${visioBlock(s)}${s.Consignes ? `<p><b>Informations pratiques</b><br>${nl(s.Consignes)}</p>` : ""}
+    <p>En cas d'empêchement, merci de prévenir au plus vite${s.Contact_email ? " <a href=\"mailto:" + esc(s.Contact_email) + "\">" + esc(s.Contact_email) + "</a>" : ""}${s.Contact_tel ? " (" + esc(s.Contact_tel) + ")" : ""} afin que votre place puisse être proposée à un autre agent.</p>
+    ${signature(s)}`;
+  return { sujet, body };
+}
+function renderRappel(s, d) {
+  const dest = sessIns().filter((r) => ["Inscrit", "Convoqué"].includes(st(r))), n = daysUntil(s), m = mailRappel(s, n), bcc = emailsOf(dest);
+  d.innerHTML = `<div class="picker" style="max-width:900px;margin:0 auto 12px"><b>Rappel avant la formation</b> ${n === null ? "(date non renseignée)" : n < 0 ? "(session passée)" : `: J-${n}`}
+    <div style="color:var(--mut);margin-top:3px">${dest.length} destinataire(s) (statut Inscrit ou Convoqué). ${n !== null && n >= 0 && n <= 3 ? "<b style='color:#b42318'>C'est le moment d'envoyer le rappel.</b>" : "Habituellement envoyé 3 jours avant."}</div></div>` + mailBox("mb", m, s.Contact_email || "", bcc);
+  mailHandlers($("#mb"), m, s.Contact_email || "", bcc);
+}
+
+/* --- Annulation / report --- */
+function mailAnnul(s, o) {
+  const rep = o.type === "report";
+  const nd = o.date ? fdl(epochOf(o.date)) : "";
+  const sujet = `${rep ? "Report" : "Annulation"} – Formation interne : ${intitule(s)}`;
+  const body = `<p>Madame, Monsieur,</p>
+    <p>Nous sommes au regret de vous informer que la formation interne <b>${esc(intitule(s))}</b>, initialement prévue ${esc(datesLong(s))}${s.Lieu ? " (" + esc(s.Lieu.replace(/\n/g, ", ")) + ")" : ""}, est <b>${rep ? "reportée" : "annulée"}</b>.</p>
+    ${o.motif ? `<p>Motif : ${nl(o.motif)}</p>` : ""}
+    ${rep ? (nd ? `<p>La nouvelle date est fixée au <b>${esc(nd)}</b>${o.horaires ? ", " + esc(o.horaires) : ""}. Votre inscription est conservée ; merci de nous signaler si vous n'êtes plus disponible.</p>` : `<p>La nouvelle date vous sera communiquée prochainement. Votre inscription est conservée.</p>`) : `<p>Nous vous prions de nous excuser pour la gêne occasionnée. Une nouvelle session pourra vous être proposée ultérieurement.</p>`}
+    ${signature(s)}`;
+  return { sujet, body };
+}
+function renderAnnulation(s, d) {
+  const o = STATE.annul && STATE.annul.sid === CUR ? STATE.annul : (STATE.annul = { sid: CUR, type: "annulation", motif: "", date: "", horaires: "" });
+  const dest = sessIns().filter((r) => st(r) !== "Annulé"), bcc = emailsOf(dest), m = mailAnnul(s, o);
+  d.innerHTML = `<div class="nf" style="max-width:900px"><b style="font-size:16px">Annulation ou report de la session</b>
+    <div class="g" style="margin-top:8px"><label class="fl">Type<select id="an-type"><option value="annulation" ${o.type === "annulation" ? "selected" : ""}>Annulation</option><option value="report" ${o.type === "report" ? "selected" : ""}>Report</option></select></label>
+      <label class="fl" style="display:${o.type === "report" ? "flex" : "none"}">Nouvelle date<input type="date" id="an-date" value="${esc(o.date)}"></label>
+      <label class="fl w">Motif<textarea id="an-motif" style="min-height:48px">${esc(o.motif)}</textarea></label></div></div>
+    <div class="picker" style="max-width:900px;margin:12px auto"><b>${dest.length} destinataire(s)</b> (inscrits et liste d'attente, hors annulés)</div>${mailBox("mb", m, s.Contact_email || "", bcc)}
+    <div class="act" style="max-width:900px;margin:10px auto"><button class="btn" id="an-mark">${o.type === "report" ? "Marquer la session « Brouillon » et modifier les dates" : "Marquer la session « Annulée »"}</button><span style="color:var(--mut);font-size:12px">À faire après l'envoi du message.</span></div>`;
+  mailHandlers($("#mb"), m, s.Contact_email || "", bcc);
+  const rr = () => renderAnnulation(sessObj(), $("#doc"));
+  $("#an-type").onchange = (e) => { o.type = e.target.value; rr(); };
+  const dt = $("#an-date"); if (dt) dt.onchange = (e) => { o.date = e.target.value; rr(); };
+  $("#an-motif").onchange = (e) => { o.motif = e.target.value; rr(); };
+  $("#an-mark").onclick = async () => {
+    if (o.type === "report") { await act([["UpdateRecord", "Sessions", s.id, { Statut: "Brouillon" }]]); TAB = "modifier"; renderAll(); }
+    else { await act([["UpdateRecord", "Sessions", s.id, { Statut: "Annulée" }]]); renderAll(); }
+  };
+}
+
+/* --- Bilan --- */
+function stats(s) {
+  const r = INS.filter((x) => x.Session === s.id), c = (v) => r.filter((x) => st(x) === v).length;
+  const pres = c("Présent"), abs = c("Absent"), h = dureeH(s);
+  return { s, insc: pres + abs + c("Inscrit") + c("Convoqué"), pres, abs, att: c("Liste d'attente"), ann: c("Annulé"), taux: pres + abs ? Math.round((100 * pres) / (pres + abs)) : null, h, hAgents: Math.round(pres * h * 100) / 100 };
+}
+const yearOf = (s) => (isNum(s.Date_debut) ? new Date(s.Date_debut * 1000).getUTCFullYear() : null);
+function renderBilan(s, d) {
+  const x = stats(s);
+  const years = [...new Set(SESS.map(yearOf).filter(Boolean))].sort().reverse();
+  const Y = STATE.bilanYear || (years[0] || new Date().getFullYear());
+  const rows = SESS.filter((q) => yearOf(q) === +Y).sort((a, b) => a.Date_debut - b.Date_debut).map(stats);
+  const tot = rows.reduce((t, r) => ({ insc: t.insc + r.insc, pres: t.pres + r.pres, abs: t.abs + r.abs, h: t.h + r.h, ha: t.ha + r.hAgents }), { insc: 0, pres: 0, abs: 0, h: 0, ha: 0 });
+  d.innerHTML = `<div class="nf" style="max-width:980px"><b style="font-size:16px">Bilan de la session</b>
+    <div style="display:flex;gap:20px;flex-wrap:wrap;margin:8px 0;font-size:13px"><span>Inscrits : <b>${x.insc}</b></span><span>Présents : <b>${x.pres}</b></span><span>Absents : <b>${x.abs}</b></span><span>Liste d'attente : <b>${x.att}</b></span><span>Annulés : <b>${x.ann}</b></span>
+      <span>Taux de présence : <b>${x.taux === null ? "—" : x.taux + " %"}</b></span><span>Heures de formation dispensées : <b>${x.hAgents} h</b> (agents × durée)</span></div>
+    <h3>Évaluation à chaud (saisie à partir des questionnaires remplis)</h3>
+    <div class="g"><label class="fl">Nombre de questionnaires reçus<input type="number" min="0" id="ev-nb" value="${s.Eval_nb || ""}"></label>
+      <label class="fl">Note moyenne de satisfaction (sur 5)<input type="number" min="0" max="5" step="0.1" id="ev-note" value="${s.Eval_note || ""}"></label></div>
+    <div class="act"><button class="btn" id="ev-save">Enregistrer l'évaluation</button><span id="ev-msg" style="color:var(--mut);font-size:12px"></span></div>
+    <h3>Bilan annuel</h3><label class="fl" style="max-width:160px">Année<select id="by">${(years.length ? years : [Y]).map((y) => `<option ${+y === +Y ? "selected" : ""}>${y}</option>`).join("")}</select></label>
+    <table class="tb" style="margin-top:8px"><tr><th>Session</th><th>Dates</th><th>Inscrits</th><th>Présents</th><th>Absents</th><th>Taux</th><th>Durée</th><th>Heures-agents</th><th>Satisfaction</th></tr>
+    ${rows.map((r) => `<tr><td>${esc(intitule(r.s))}</td><td>${esc(datesTxt(r.s))}</td><td>${r.insc}</td><td>${r.pres}</td><td>${r.abs}</td><td>${r.taux === null ? "—" : r.taux + " %"}</td><td>${r.h || "—"}</td><td>${r.hAgents}</td><td>${r.s.Eval_note ? r.s.Eval_note + "/5 (" + (r.s.Eval_nb || 0) + ")" : "—"}</td></tr>`).join("") || `<tr><td colspan="9" style="color:var(--mut)">Aucune session en ${Y}.</td></tr>`}
+    <tr style="font-weight:600"><td>Total ${rows.length} session(s)</td><td></td><td>${tot.insc}</td><td>${tot.pres}</td><td>${tot.abs}</td><td></td><td>${Math.round(tot.h * 100) / 100}</td><td>${Math.round(tot.ha * 100) / 100}</td><td></td></tr></table>
+    <div class="act"><button class="btn pri" id="csv">Exporter le bilan annuel (CSV pour Excel)</button></div></div>`;
+  $("#by").onchange = (e) => { STATE.bilanYear = e.target.value; renderBilan(s, d); };
+  $("#ev-save").onclick = async () => { await act([["UpdateRecord", "Sessions", s.id, { Eval_nb: Number($("#ev-nb").value) || 0, Eval_note: Number($("#ev-note").value) || 0 }]]); renderAll(); };
+  $("#csv").onclick = () => {
+    const q = (v) => '"' + String(v ?? "").replace(/"/g, '""') + '"';
+    const lines = [["Session", "Dates", "Inscrits", "Présents", "Absents", "Taux de présence (%)", "Durée (h)", "Heures-agents", "Questionnaires", "Satisfaction /5"].map(q).join(";")]
+      .concat(rows.map((r) => [intitule(r.s), datesTxt(r.s), r.insc, r.pres, r.abs, r.taux ?? "", r.h, r.hAgents, r.s.Eval_nb || "", r.s.Eval_note || ""].map(q).join(";")));
+    download(`Bilan_formations_${Y}.csv`, "text/csv;charset=utf-8", "﻿" + lines.join("\r\n"));
+  };
+}
+
+/* --- Alertes (toutes sessions) --- */
+function renderAlerts() {
+  const el = $("#alerts"); if (!el) return;
+  if (!READY || MISSING) { el.innerHTML = ""; return; }
+  const now = Date.now() / 1000, out = [];
+  for (const j of JOURS) {
+    if (!j.Resto || j.Resto_envoyee || !isNum(j.Jour)) continue;
+    const s = SESS.find((x) => x.id === j.Session); if (!s || s.Statut === "Annulée") continue;
+    const h = (j.Jour - now) / 3600; if (h > 24 * 10 || h < -24) continue;
+    out.push({ sid: s.id, tab: "jours", red: h < 72, t: `Restauration du ${fd(j.Jour)} (${s.Intitule || ""}) : demande non envoyée${h < 72 ? ", délai de 72 h dépassé ou imminent" : ", à envoyer 72 h avant"}` });
+  }
+  for (const s of SESS) {
+    if (s.Statut === "Annulée" || s.Statut === "Réalisée") continue;
+    const pl = places(s), a = attente(s), n = daysUntil(s);
+    if (n !== null && n < 0) continue;
+    if (pl > 0 && a.length) out.push({ sid: s.id, tab: "suivi", t: `${s.Intitule || "Session"} : ${pl} place(s) libre(s), ${a.length} en liste d'attente` });
+    if (n !== null && n >= 0 && n <= 3 && INS.some((r) => r.Session === s.id && st(r) === "Inscrit")) out.push({ sid: s.id, tab: "rappel", t: `${s.Intitule || "Session"} dans ${n} jour(s) : rappel ou convocation à envoyer` });
+  }
+  el.innerHTML = out.slice(0, 5).map((a, i) => `<div class="al ${a.red ? "red" : ""}" data-i="${i}">⚠ ${esc(a.t)}</div>`).join("") + (out.length > 5 ? `<div class="al">… et ${out.length - 5} autre(s)</div>` : "");
+  el.querySelectorAll("[data-i]").forEach((e) => (e.onclick = () => { const a = out[+e.dataset.i]; CUR = a.sid; TAB = a.tab; renderAll(); }));
+}
+
 /* ---------- Installation ---------- */
 function setupHtml(first) {
   return `<div class="msg" id="setup">
@@ -1088,10 +1266,13 @@ async function linkDisplay() {
 async function migrate() {
   const tabs = await grist.docApi.fetchTable("_grist_Tables");
   const cols = await grist.docApi.fetchTable("_grist_Tables_column");
-  const sRef = tabs.id[tabs.tableId.indexOf("Sessions")];
-  const have = new Set(); for (let k = 0; k < cols.id.length; k++) if (cols.parentId[k] === sRef) have.add(cols.colId[k]);
   const acts = [];
-  for (const c of COLS_SESSIONS) if (c.id !== "Libelle" && !have.has(c.id)) acts.push(["AddColumn", "Sessions", c.id, { type: c.type, isFormula: false, label: c.label, widgetOptions: c.widgetOptions || "" }]);
+  for (const [tn, defs] of [["Sessions", COLS_SESSIONS], ["Inscriptions", COLS_INSCRIPTIONS], ["Jours", COLS_JOURS]]) {
+    if (!tabs.tableId.includes(tn)) continue;
+    const tRef = tabs.id[tabs.tableId.indexOf(tn)], have = new Set();
+    for (let k = 0; k < cols.id.length; k++) if (cols.parentId[k] === tRef) have.add(cols.colId[k]);
+    for (const c of defs) if (!["Libelle", "Session"].includes(c.id) && !have.has(c.id)) acts.push(["AddColumn", tn, c.id, { type: c.type, isFormula: false, label: c.label, widgetOptions: c.widgetOptions || "" }]);
+  }
   const needJours = !tabs.tableId.includes("Jours");
   if (needJours) acts.push(["AddTable", "Jours", COLS_JOURS.map((c) => ({ ...c }))]);
   if (!acts.length) return false;
