@@ -165,6 +165,7 @@ const ORG = {
 const CHOIX_MODALITES = ["Présentiel", "E-learning", "Distanciel"];
 const CHOIX_MATERIEL = ["Vidéoprojecteur", "Ordinateur", "Paperboard", "Autre"];
 const CHOIX_STATUT_SESSION = ["Brouillon", "Inscriptions ouvertes", "Complète", "Réalisée", "Annulée"];
+const STATUT_FORMULA = "n = len([r for r in Inscriptions.lookupRecords(Session=$Session) if r.id != $id and r.Statut in ('Inscrit', 'Convoqué', 'Présent')])\nreturn \"Liste d'attente\" if $Session.Nb_max and n >= $Session.Nb_max else 'Inscrit'";
 const CHOIX_STATUT_INSC = ["Inscrit", "Liste d'attente", "Convoqué", "Présent", "Absent", "Annulé"];
 const wo = (choices) => JSON.stringify({ choices });
 const WRAP = JSON.stringify({ wrap: true });
@@ -241,7 +242,7 @@ const COLS_INSCRIPTIONS = [
   { id: "Service_UF", label: "Service / UF", type: "Text" },
   { id: "Pole", label: "Pôle", type: "Text" },
   { id: "Accord_cadre", label: "Accord du cadre obtenu", type: "Bool" },
-  { id: "Statut", label: "Statut", type: "Choice", widgetOptions: wo(CHOIX_STATUT_INSC), isFormula: false, formula: "'Inscrit'" },
+  { id: "Statut", label: "Statut", type: "Choice", widgetOptions: wo(CHOIX_STATUT_INSC), isFormula: false, formula: STATUT_FORMULA },
   { id: "Date_inscription", label: "Date d'inscription", type: "Date", widgetOptions: DATEWO, isFormula: false, formula: "TODAY()" },
   { id: "Attestation", label: "Attestation remise", type: "Bool" },
   { id: "Commentaire", label: "Commentaire", type: "Text", widgetOptions: WRAP }
@@ -1096,6 +1097,7 @@ function renderSuivi(s, d) {
     passee && sansPres.length ? `<div class="dl"><span>⚠ ${sansPres.length} convoqué(s) sans présence enregistrée (session passée)</span><button class="btn sm" id="mk-pres">Tous présents</button></div>` : "",
     sansAtt.length ? `<div class="dl"><span>⚠ ${sansAtt.length} présent(s) sans attestation remise : ${esc(sansAtt.map(prenomNom).join(", "))}</span>
       <button class="btn sm" id="go-att">Préparer les attestations</button><button class="btn sm" id="mk-att">Marquer « remise »</button></div>` : "",
+    pl < 0 ? `<div class="dl"><span>⚠ Session complète dépassée : ${-pl} inscrit(s) en trop (${s.Nb_max} places)</span><button class="btn sm pri" id="fix-over">Passer les ${-pl} dernier(s) inscrit(s) en liste d'attente</button></div>` : "",
     pl > 0 && att.length ? `<div class="dl"><span>✅ ${pl} place(s) libre(s) et ${att.length} personne(s) en attente : prochain = <b>${esc(prenomNom(att[0]))}</b></span><button class="btn sm pri" id="promo">Lui proposer la place et préparer la convocation</button></div>` : ""
   ].filter(Boolean).join("") || `<div style="color:#0a7d4f;font-size:13px">✓ Rien à relancer pour cette session.</div>`;
   d.innerHTML = `<div class="nf" style="max-width:980px"><b style="font-size:16px">Suivi de la session</b>${head}<h3>À faire</h3>${todo}<div id="promo-box"></div>
@@ -1111,6 +1113,10 @@ function renderSuivi(s, d) {
   on("#mk-pres", () => act(setSt(sansPres.map((r) => r.id), "Présent")).then(renderAll));
   on("#mk-att", () => act(sansAtt.map((r) => ["UpdateRecord", "Inscriptions", r.id, { Attestation: true }])).then(renderAll));
   on("#dup", duplicate);
+  on("#fix-over", () => {
+    const late = all.filter((r) => st(r) === "Inscrit").sort((a, b) => (b.Date_inscription || 0) - (a.Date_inscription || 0) || b.id - a.id).slice(0, -pl);
+    act(setSt(late.map((r) => r.id), "Liste d'attente")).then(renderAll);
+  });
   on("#promo", async () => {
     const r = att[0]; await act(setSt([r.id], "Inscrit")); renderAll();
     const r2 = INS.find((x) => x.id === r.id), m = mailConvocation(sessObj(), r2);
@@ -1273,6 +1279,11 @@ async function migrate() {
     for (let k = 0; k < cols.id.length; k++) if (cols.parentId[k] === tRef) have.add(cols.colId[k]);
     for (const c of defs) if (!["Libelle", "Session"].includes(c.id) && !have.has(c.id)) acts.push(["AddColumn", tn, c.id, { type: c.type, isFormula: false, label: c.label, widgetOptions: c.widgetOptions || "" }]);
   }
+  try {
+    const iRef = tabs.id[tabs.tableId.indexOf("Inscriptions")];
+    for (let k = 0; k < cols.id.length; k++) if (cols.parentId[k] === iRef && cols.colId[k] === "Statut" && ["'Inscrit'", '"Inscrit"'].includes(String(cols.formula[k] || "").trim()) && !cols.isFormula[k])
+      acts.push(["UpdateRecord", "_grist_Tables_column", cols.id[k], { formula: STATUT_FORMULA }]);
+  } catch (e) { console.warn(e); }
   const needJours = !tabs.tableId.includes("Jours");
   if (needJours) acts.push(["AddTable", "Jours", COLS_JOURS.map((c) => ({ ...c }))]);
   if (!acts.length) return false;
